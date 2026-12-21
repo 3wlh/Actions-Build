@@ -32,8 +32,10 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: 安装 cargo-zigbuild
-        run: cargo install --locked cargo-zigbuild --version 0.25.1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.25.1
+          fallback: cargo-install
 
       - name: 确保 make 可用（third_party 缺 ncnn 时现场编译要它）
         shell: bash
@@ -86,8 +88,10 @@ jobs:
         with:
           version: 0.17.1
 
-      - name: 安装 cargo-zigbuild
-        run: cargo install --locked cargo-zigbuild --version 0.25.1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.25.1
+          fallback: cargo-install
 
       - name: 增加 swap
         run: |
