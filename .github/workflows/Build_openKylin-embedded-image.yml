@@ -26,6 +26,14 @@ jobs:
     timeout-minutes: 360
 
     steps:
+      
+      - name: Debug gitee access
+        run: |
+          curl -sS -o /dev/null -w "smart-http: %{http_code}\n" \
+            "https://gitee.com/openkylin/openkylin-embedded-builder.git/info/refs?service=git-upload-pack"
+          curl -sS -o /dev/null -w "archive:    %{http_code}\n" \
+            "https://gitee.com/openkylin/openkylin-embedded-builder/repository/archive/nile.zip" 
+      
       - name: Clone builder
         run: |
           git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder
