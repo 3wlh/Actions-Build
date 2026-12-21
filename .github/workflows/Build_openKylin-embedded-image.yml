@@ -20,6 +20,9 @@ on:
         required: false
         default: ''
 
+env:
+  DEFAULT_MIRROR: http://archive-proxy.factory.openkylin.top/kif/archive/proxy/build/2331/archive.build.openkylin.top_openkylin
+
 permissions:
   contents: write
 
@@ -27,7 +30,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
-    steps: 
+
+    steps:
       - name: Initialization Settings
         run: |
           sudo timedatectl set-timezone "Asia/Shanghai"
@@ -40,52 +44,81 @@ jobs:
           tag_name: GitHub-Actions_openkylin-${{ inputs.board }}
           delete_release: true
           github_token: ${{ github.token }}
-          
+
       - name: Debug gitee access
         run: |
           curl -sS -o /dev/null -w "smart-http: %{http_code}\n" \
             "https://gitee.com/openkylin/openkylin-embedded-builder.git/info/refs?service=git-upload-pack"
-          curl -sS -o /dev/null -w "archive:    %{http_code}\n" \
-            "https://gitee.com/openkylin/openkylin-embedded-builder/repository/archive/nile.zip" 
-      
+          curl -sSL -o /dev/null -w "archive:    %{http_code}\n" \
+            "https://gitee.com/openkylin/openkylin-embedded-builder/repository/archive/nile.zip"
+
       - name: Clone builder
         run: |
-          git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder
+          ok=0
+          for i in 1 2 3; do
+            if GIT_TERMINAL_PROMPT=0 git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder; then
+              ok=1; break
+            fi
+            echo "clone 第 $i 次失败，15 秒后重试"; sleep 15
+            rm -rf builder
+          done
+          if [ "$ok" != 1 ]; then
+            curl -fL --retry 3 -o builder.zip \
+              "https://gitee.com/openkylin/openkylin-embedded-builder/repository/archive/${{ inputs.branch }}.zip"
+            unzip -q builder.zip
+            mv "openkylin-embedded-builder-${{ inputs.branch }}" builder
+          fi
           cd builder && git log -1 --oneline
 
       - name: Check environment
         working-directory: builder
         run: ./check-env.sh
 
-
-      - name: Patch apt sources and add retries
+      - name: Add apt retries to build scripts
         working-directory: builder
         run: |
-          set -e
-          MIRROR="${{ inputs.mirror }}"
-          [ -z "$MIRROR" ] && MIRROR="$DEFAULT_MIRROR"
-          echo "使用源地址: $MIRROR"
-          echo "$MIRROR" > ../mirror.txt
-          echo "--- 替换前的引用 ---"
-          grep -rn "archive.build.openkylin.top/openkylin" --include='*.sh' --include='*.list' . || true
-          grep -rl "http://archive.build.openkylin.top/openkylin" --include='*.sh' --include='*.list' . \
-            | xargs -r sed -i "s#http://archive.build.openkylin.top/openkylin#${MIRROR}#g"
-          echo "--- 替换后的引用 ---"
-          grep -rn "archive-proxy\|archive.build.openkylin.top/openkylin" --include='*.sh' --include='*.list' . || true
-          # apt 下载失败时自动重试，避免网络抖动直接导致构建失败
           for f in config/public.sh config/shells/*.sh; do
             [ -f "$f" ] && sed -i -E 's/\bapt-get (install|update)\b/apt-get -o Acquire::Retries=5 \1/g' "$f"
           done
-          echo "--- apt-get 调用 ---"
           grep -rn "apt-get" config/public.sh config/shells/ || true
 
+      - name: Build rootfs (phase 1)
+        working-directory: builder
+        run: |
+          set -o pipefail
+          MIRROR="${{ inputs.mirror }}"
+          MIRROR="${MIRROR:-$DEFAULT_MIRROR}"
+          echo "使用源地址: $MIRROR"
+          sudo -E DEBIAN_FRONTEND=noninteractive \
+            ./okbuild.sh -p "prop_${{ inputs.board }}" VK_TASKS=rootfs "VK_MIRROR=$MIRROR" \
+            2>&1 | tee build.log
 
-      - name: Build
+      - name: Patch apt sources inside rootfs
+        working-directory: builder
+        run: |
+          MIRROR="${{ inputs.mirror }}"
+          MIRROR="${MIRROR:-$DEFAULT_MIRROR}"
+          echo "使用源地址: $MIRROR"
+          for d in openKylin-Embedded-*/; do
+            [ -d "$d/etc/apt" ] || continue
+            echo "--- $d 修改前 ---"
+            cat "$d/etc/apt/sources.list" || true
+            cat "$d"/etc/apt/sources.list.d/*.list 2>/dev/null || true
+            sudo sed -i "s#http://archive.build.openkylin.top/openkylin#${MIRROR}#g" \
+              "$d/etc/apt/sources.list" "$d"/etc/apt/sources.list.d/*.list
+            echo "--- $d 修改后 ---"
+            cat "$d/etc/apt/sources.list" || true
+            cat "$d"/etc/apt/sources.list.d/*.list 2>/dev/null || true
+          done
+
+      - name: Build config and image (phase 2)
         working-directory: builder
         run: |
           set -o pipefail
           sudo -E DEBIAN_FRONTEND=noninteractive \
-            ./okbuild.sh -p "prop_${{ inputs.board }}" 2>&1 | tee build.log
+            ./okbuild.sh -p "prop_${{ inputs.board }}" "VK_TASKS=config,img_${{ inputs.board }}" \
+            2>&1 | tee -a build.log
+                                                         # ← 删除了多余的 done
 
       - name: Collect logs
         if: always()
@@ -99,9 +132,16 @@ jobs:
           done
           ls -lh out
 
-        
+      - name: Upload artifact                                   # ← 构建失败时也能下载日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openkylin-${{ inputs.board }}-logs
+          path: out/
+
       - name: Upload to Release
-        uses: softprops/action-gh-release@master
+        if: success()                                           # ← 仅构建成功时执行
+        uses: softprops/action-gh-release@v2                   # ← 固定版本
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -114,4 +154,3 @@ jobs:
             builder/*.img.xz
             builder/*.img
             builder/*.tar.gz
-        
