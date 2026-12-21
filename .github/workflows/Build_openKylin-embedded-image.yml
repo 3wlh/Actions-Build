@@ -1,0 +1,71 @@
+name: Build openKylin embedded image
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: '板卡配置名（prop 文件名，不带 prop_ 前缀）'
+        required: true
+        default: 'opi5plus'
+      repo:
+        description: '构建工具仓库地址'
+        required: true
+        default: 'https://gitee.com/openkylin/openkylin-embedded-builder.git'
+      branch:
+        description: '分支'
+        required: true
+        default: 'nile'
+      mirror:
+        description: '软件源地址（留空用默认）'
+        required: false
+        default: ''
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+
+    steps:
+      - name: Clone builder
+        run: |
+          git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder
+          cd builder && git log -1 --oneline
+
+      - name: Check environment
+        working-directory: builder
+        run: ./check-env.sh
+
+      - name: Build
+        working-directory: builder
+        run: |
+          EXTRA=()
+          if [ -n "${{ inputs.mirror }}" ]; then EXTRA+=("VK_MIRROR=${{ inputs.mirror }}"); fi
+          sudo -E ./okbuild.sh -p "prop_${{ inputs.board }}" "${EXTRA[@]}"
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp builder/*.img* builder/*.tar.gz out/ 2>/dev/null || true
+          find builder -name 'debootstrap.log' -exec cp {} out/ \; 2>/dev/null || true
+          ls -lh out
+
+      - name: Delete GitHub Release
+        uses: dev-drprasad/delete-tag-and-release@v1.1
+        with:
+          tag_name: GitHub-Actions_openkylin-${{ inputs.board }}
+          delete_release: true
+          github_token: ${{ github.token }}
+        
+      - name: Upload to Release
+        uses: softprops/action-gh-release@master
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          tag_name: GitHub-Actions_openkylin-${{ inputs.board }}
+          name: Build：openkylin-${{ inputs.board }}
+          body: |
+            ## 软件信息：
+            - 编译时间：`${{ env.Time }}`
+          files: out/*
+        
