@@ -52,21 +52,46 @@ jobs:
         working-directory: builder
         run: ./check-env.sh
 
+
+      - name: Patch apt sources and add retries
+        working-directory: builder
+        run: |
+          set -e
+          MIRROR="${{ inputs.mirror }}"
+          [ -z "$MIRROR" ] && MIRROR="$DEFAULT_MIRROR"
+          echo "使用源地址: $MIRROR"
+          echo "$MIRROR" > ../mirror.txt
+          echo "--- 替换前的引用 ---"
+          grep -rn "archive.build.openkylin.top/openkylin" --include='*.sh' --include='*.list' . || true
+          grep -rl "http://archive.build.openkylin.top/openkylin" --include='*.sh' --include='*.list' . \
+            | xargs -r sed -i "s#http://archive.build.openkylin.top/openkylin#${MIRROR}#g"
+          echo "--- 替换后的引用 ---"
+          grep -rn "archive-proxy\|archive.build.openkylin.top/openkylin" --include='*.sh' --include='*.list' . || true
+          # apt 下载失败时自动重试，避免网络抖动直接导致构建失败
+          for f in config/public.sh config/shells/*.sh; do
+            [ -f "$f" ] && sed -i -E 's/\bapt-get (install|update)\b/apt-get -o Acquire::Retries=5 \1/g' "$f"
+          done
+          echo "--- apt-get 调用 ---"
+          grep -rn "apt-get" config/public.sh config/shells/ || true
+
+
       - name: Build
         working-directory: builder
         run: |
           set -o pipefail
-          sudo -E ./okbuild.sh -p "prop_${{ inputs.board }}" 2>&1 | tee build.log
+          sudo -E DEBIAN_FRONTEND=noninteractive \
+            ./okbuild.sh -p "prop_${{ inputs.board }}" 2>&1 | tee build.log
 
       - name: Collect logs
         if: always()
         run: |
           mkdir -p out
           cp builder/build.log out/ 2>/dev/null || true
-          for f in builder/*/etc/apt/sources.list builder/*/etc/apt/sources.list.d/*; do
-            [ -f "$f" ] && cp "$f" "out/$(echo "$f" | tr '/' '_')"
+          cp builder/*.img* builder/*.tar.gz out/ 2>/dev/null || true
+          find builder -name 'debootstrap.log' -exec cp {} out/ \; 2>/dev/null || true
+          for f in $(find builder -path '*/etc/apt/sources.list' -o -path '*/etc/apt/sources.list.d/*.list' 2>/dev/null); do
+            cp "$f" "out/$(echo "$f" | tr '/' '_')"
           done
-          cp builder/*.img* out/ 2>/dev/null || true
           ls -lh out
 
         
@@ -80,5 +105,8 @@ jobs:
           body: |
             ## 软件信息：
             - 编译时间：`${{ env.Time }}`
-          files: out/*
+          files: files: |
+            builder/*.img.xz
+            builder/*.img
+            builder/*.tar.gz
         
