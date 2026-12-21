@@ -13,12 +13,14 @@ on:
         required: false
         type: boolean
         default: true
-        
+
 permissions:
   contents: write
 
 jobs:
   build:
+    timeout-minutes: 360
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
@@ -26,7 +28,6 @@ jobs:
             target: x86_64-unknown-linux-musl
           - arch: arm64
             target: aarch64-unknown-linux-musl
-    runs-on: ubuntu-latest
     steps:
       - name: Checkout upstream source
         uses: actions/checkout@v4
