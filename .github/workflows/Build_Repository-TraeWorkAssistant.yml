@@ -35,7 +35,7 @@ jobs:
           repository: smart-open/TraeWorkAssistant
           ref: ${{ github.event.inputs.ref || 'docker_main' }}
 
-      - name: Setup Node
+      - name: 安装 Node
         uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -46,7 +46,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Setup Rust
+      - name: 安装 Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
