@@ -103,13 +103,19 @@ jobs:
       - name: Drop removed packages
         run: |
           cd builder
-          sed -i 's/\bkylin-calculator\b//' config/shells/50-opi5plus.sh
-          if grep -qw kylin-calculator config/shells/50-opi5plus.sh; then
+          f=$(find . -name 50-opi5plus.sh -type f | head -n 1)
+          if [ -z "$f" ]; then
+            echo "找不到 50-opi5plus.sh，仓库目录结构如下："
+            find . -maxdepth 3 -type d -not -path './.git*'
+            exit 1
+          fi
+          echo "找到脚本: $f"
+          sed -i 's/\bkylin-calculator\b//' "$f"
+          if grep -qw kylin-calculator "$f"; then
             echo "kylin-calculator 仍在列表中"; exit 1
           fi
           echo "已移除 kylin-calculator"
 
-      
       - name: Build config and image (phase 2)
         working-directory: builder
         run: |
