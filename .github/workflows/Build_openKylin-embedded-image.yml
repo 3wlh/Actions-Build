@@ -29,6 +29,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+
     steps:
       - name: Initialization Settings
         run: |
@@ -50,24 +52,16 @@ jobs:
 
       - name: Clone builder
         run: |
-          GIT_TERMINAL_PROMPT=0 git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder
-          cd builder && git log -1 --oneline
+        
+          if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder; then
+            echo "git clone 失败"
+          fi
+          cd builder && git log -1 --oneline 2>/dev/null || ls -la
 
       - name: Check environment
         working-directory: builder
         run: ./check-env.sh
 
-      
-      - name: Drop removed packages
-        run: |
-          cd builder
-          sed -i 's/\bkylin-calculator\b//' config/shells/50-opi5plus.sh
-          if grep -qw kylin-calculator config/shells/50-opi5plus.sh; then
-            echo "kylin-calculator 仍在列表中"; exit 1
-          fi
-          echo "已移除 kylin-calculator"
-
-      
       - name: Add apt retries to build scripts
         working-directory: builder
         run: |
@@ -105,6 +99,17 @@ jobs:
             cat "$d"/etc/apt/sources.list.d/*.list 2>/dev/null || true
           done
 
+      
+      - name: Drop removed packages
+        run: |
+          cd builder
+          sed -i 's/\bkylin-calculator\b//' config/shells/50-opi5plus.sh
+          if grep -qw kylin-calculator config/shells/50-opi5plus.sh; then
+            echo "kylin-calculator 仍在列表中"; exit 1
+          fi
+          echo "已移除 kylin-calculator"
+
+      
       - name: Build config and image (phase 2)
         working-directory: builder
         run: |
