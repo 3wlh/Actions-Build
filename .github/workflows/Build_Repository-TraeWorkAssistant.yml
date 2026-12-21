@@ -51,7 +51,13 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - uses: taiki-e/install-action@v2
+      - name: 安装 zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      
+      - name: 安装 cargo-zigbuild
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild@0.25.1
           fallback: cargo-install
