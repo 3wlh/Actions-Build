@@ -46,17 +46,17 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: 安装 Rust
+      - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: 安装 zig
+      - name: Install zig
         uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
       
-      - name: 安装 cargo-zigbuild
+      - name: Install cargo-zigbuild
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild@0.25.1

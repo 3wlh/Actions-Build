@@ -29,21 +29,15 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
+    # debootstrap + 200 多个包 + 拷两份 rootfs + 打镜像 + xz 压缩，3 小时不够
+    timeout-minutes: 350
 
     steps:
       - name: Initialization Settings
         run: |
           sudo timedatectl set-timezone "Asia/Shanghai"
           echo "Time=$(date "+%Y.%m.%d_%H%M%S")" >> "$GITHUB_ENV"
-
-      - name: Delete GitHub Release
-        uses: dev-drprasad/delete-tag-and-release@v1.1
-        continue-on-error: true
-        with:
-          tag_name: GitHub-Actions_openkylin-${{ inputs.board }}
-          delete_release: true
-          github_token: ${{ github.token }}
+          echo "MIRROR=${{ inputs.mirror || env.DEFAULT_MIRROR }}" >> "$GITHUB_ENV"
 
       - name: Debug gitee access
         run: |
@@ -52,101 +46,117 @@ jobs:
 
       - name: Clone builder
         run: |
-        
           if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder; then
-            echo "git clone 失败"
+            echo "::error::git clone 失败"
+            exit 1
           fi
-          cd builder && git log -1 --oneline 2>/dev/null || ls -la
+          cd builder && git log -1 --oneline
 
       - name: Check environment
         working-directory: builder
         run: ./check-env.sh
 
-      - name: Add apt retries to build scripts
+      - name: Tune builder scripts
         working-directory: builder
         run: |
-          for f in config/public.sh config/shells/*.sh; do
-            [ -f "$f" ] && sed -i -E 's/\bapt-get (install|update)\b/apt-get -o Acquire::Retries=5 \1/g' "$f"
-          done
-          grep -rn "apt-get" config/public.sh config/shells/ || true
+          set -euo pipefail
+          echo "使用源地址: $MIRROR"
 
-      - name: Build rootfs (phase 1)
+          # 1) config 阶段 apt_source-*.sh 会重写 chroot 内的 sources.list，
+          #    所以源必须在这里改；改 rootfs 里的文件是没用的。
+          sed -i "s#http://archive.build.openkylin.top/openkylin#${MIRROR}#g" \
+            config/openkylin/apt_source-*.sh
+
+          # 2) apt 加重试和超时，避免源抖动时长时间挂起
+          for f in config/public.sh config/shells/*.sh config/openkylin/*.sh; do
+            [ -f "$f" ] || continue
+            sed -i -E 's/\bapt-get (install|update)\b/apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \1/g' "$f"
+          done
+
+          # 3) 源里已删除的包（例如 kylin-calculator）自动跳过，不再让整次构建挂掉
+          #    追加在 public.sh 末尾，后定义的函数会覆盖前面的 install_pkgs
+          printf '%s\n' \
+            '' \
+            '# ---- CI 补丁：源中不存在的包跳过安装 ----' \
+            'function install_pkgs() {' \
+            '    local avail=() pkg' \
+            '    for pkg in "$@"; do' \
+            '        if apt-cache show "${pkg}" >/dev/null 2>&1; then' \
+            '            avail+=("${pkg}")' \
+            '        else' \
+            '            echo " => 跳过（源中不存在）: ${pkg}"' \
+            '        fi' \
+            '    done' \
+            '    if [ ${#avail[@]} -gt 0 ]; then' \
+            '        MY_LOG_EXEC apt-get install -y --allow-downgrades "${avail[@]}"' \
+            '    fi' \
+            '}' >> config/public.sh
+
+          # 4) xz --extreme 压 4GB+ 镜像极慢，换成普通预设
+          sed -i 's/xz -zkv --extreme --threads=0/xz -zkv --threads=0 -3/' functions.sh
+
+          echo "--- 改动确认 ---"
+          grep -n "archive.build.openkylin.top\|Acquire::Retries" config/openkylin/apt_source-*.sh || true
+          grep -n "xz -zkv" functions.sh || true
+          grep -n "CI 补丁" config/public.sh || true
+
+      - name: Build image
         working-directory: builder
+        timeout-minutes: 330
         run: |
           set -o pipefail
-          MIRROR="${{ inputs.mirror }}"
-          MIRROR="${MIRROR:-$DEFAULT_MIRROR}"
-          echo "使用源地址: $MIRROR"
-          sudo -E DEBIAN_FRONTEND=noninteractive \
-            ./okbuild.sh -p "prop_${{ inputs.board }}" VK_TASKS=rootfs "VK_MIRROR=$MIRROR" \
+          # bash -o pipefail：okbuild.sh 内部是 `for task ... | tee`，不开 pipefail 会把
+          # 任务失败的退出码吞掉，表现为“11 秒就成功”。
+          # VK_TASKS 由 prop_<board> 提供（rootfs,config,img_<board>），不再拆成两步。
+          sudo -E DEBIAN_FRONTEND=noninteractive bash -o pipefail ./okbuild.sh \
+            -p "prop_${{ inputs.board }}" "VK_MIRROR=${MIRROR}" \
             2>&1 | tee build.log
 
-      - name: Patch apt sources inside rootfs
+      - name: Verify output
         working-directory: builder
         run: |
-          MIRROR="${{ inputs.mirror }}"
-          MIRROR="${MIRROR:-$DEFAULT_MIRROR}"
-          echo "使用源地址: $MIRROR"
-          for d in openKylin-Embedded-*/; do
-            [ -d "$d/etc/apt" ] || continue
-            echo "--- $d 修改前 ---"
-            cat "$d/etc/apt/sources.list" || true
-            cat "$d"/etc/apt/sources.list.d/*.list 2>/dev/null || true
-            sudo sed -i "s#http://archive.build.openkylin.top/openkylin#${MIRROR}#g" \
-              "$d/etc/apt/sources.list" "$d"/etc/apt/sources.list.d/*.list
-            echo "--- $d 修改后 ---"
-            cat "$d/etc/apt/sources.list" || true
-            cat "$d"/etc/apt/sources.list.d/*.list 2>/dev/null || true
-          done
-
-      
-      - name: Drop removed packages
-        run: |
-          cd builder
-          f=$(find . -name 50-opi5plus.sh -type f | head -n 1)
+          ls -lh *.img* 2>/dev/null || true
+          f=$(ls *.img.xz 2>/dev/null | head -n 1)
           if [ -z "$f" ]; then
-            echo "找不到 50-opi5plus.sh，仓库目录结构如下："
-            find . -maxdepth 3 -type d -not -path './.git*'
+            echo "::error::没有生成镜像文件（*.img.xz）"
             exit 1
           fi
-          echo "找到脚本: $f"
-          sed -i 's/\bkylin-calculator\b//' "$f"
-          if grep -qw kylin-calculator "$f"; then
-            echo "kylin-calculator 仍在列表中"; exit 1
-          fi
-          echo "已移除 kylin-calculator"
+          echo "镜像: ${f} $(du -h "$f" | cut -f1)"
 
-      - name: Build config and image (phase 2)
+      - name: Show failure tail
+        if: failure()
         working-directory: builder
         run: |
-          set -o pipefail
-          sudo -E DEBIAN_FRONTEND=noninteractive \
-            ./okbuild.sh -p "prop_${{ inputs.board }}" "VK_TASKS=config,img_${{ inputs.board }}" \
-            2>&1 | tee -a build.log
-                                                         # ← 删除了多余的 done
+          echo "--- build.log 末尾 ---"
+          tail -n 150 build.log 2>/dev/null || true
+          echo "--- 各配置脚本日志 ---"
+          sudo tail -n 60 openKylin-Embedded-*/config/*.log 2>/dev/null || true
 
       - name: Collect logs
         if: always()
         run: |
           mkdir -p out
-          cp builder/build.log out/ 2>/dev/null || true
+          cp builder/*.log out/ 2>/dev/null || true
           cp builder/*.img* builder/*.tar.gz out/ 2>/dev/null || true
           find builder -name 'debootstrap.log' -exec cp {} out/ \; 2>/dev/null || true
           for f in $(find builder -path '*/etc/apt/sources.list' -o -path '*/etc/apt/sources.list.d/*.list' 2>/dev/null); do
             cp "$f" "out/$(echo "$f" | tr '/' '_')"
           done
+          du -sh builder/openKylin-Embedded-* 2>/dev/null || true
+          df -h / || true
           ls -lh out
 
-      - name: Upload artifact                                   # ← 构建失败时也能下载日志
+      - name: Upload artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: openkylin-${{ inputs.board }}-logs
           path: out/
+          retention-days: 7
 
       - name: Upload to Release
-        if: success()                                           # ← 仅构建成功时执行
-        uses: softprops/action-gh-release@v2                   # ← 固定版本
+        if: success()
+        uses: softprops/action-gh-release@v2
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -157,5 +167,4 @@ jobs:
             - 编译时间：`${{ env.Time }}`
           files: |
             builder/*.img.xz
-            builder/*.img
             builder/*.tar.gz

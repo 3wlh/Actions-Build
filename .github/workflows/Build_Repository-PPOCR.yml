@@ -22,26 +22,27 @@ jobs:
           repository: 3wlh/PPOCR
           token: ${{ secrets.TOKEN_GITHUB }}
 
-      - name: 安装 Rust（含 windows-gnu 目标）
+      - name: Install Rust（含 windows-gnu 目标）
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
 
-      - name: 安装 zig
+      - name: Install zig
         uses: mlugg/setup-zig@v2
         with:
           version: 0.17.1
 
-      - name: 安装 cargo-zigbuild
+      - name: Install cargo-zigbuild
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild@0.25.1
           fallback: cargo-install
 
-      - name: 确保 make 可用（third_party 缺 ncnn 时现场编译要它）
+      - name: Install make
         shell: bash
         run: |
           command -v make >/dev/null || choco install make -y --no-progress
+          command -v cmake >/dev/null || choco install cmake -y --no-progress
 
       - name: 缓存 ncnn 预编译库
         uses: actions/cache@v4
