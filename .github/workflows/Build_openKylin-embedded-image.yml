@@ -54,17 +54,20 @@ jobs:
       - name: Build
         working-directory: builder
         run: |
-          EXTRA=()
-          if [ -n "${{ inputs.mirror }}" ]; then EXTRA+=("VK_MIRROR=${{ inputs.mirror }}"); fi
-          sudo -E ./okbuild.sh -p "prop_${{ inputs.board }}" "${EXTRA[@]}"
+          set -o pipefail
+          sudo -E ./okbuild.sh -p "prop_${{ inputs.board }}" 2>&1 | tee build.log
 
       - name: Collect logs
         if: always()
         run: |
           mkdir -p out
-          cp builder/*.img* builder/*.tar.gz out/ 2>/dev/null || true
-          find builder -name 'debootstrap.log' -exec cp {} out/ \; 2>/dev/null || true
+          cp builder/build.log out/ 2>/dev/null || true
+          for f in builder/*/etc/apt/sources.list builder/*/etc/apt/sources.list.d/*; do
+            [ -f "$f" ] && cp "$f" "out/$(echo "$f" | tr '/' '_')"
+          done
+          cp builder/*.img* out/ 2>/dev/null || true
           ls -lh out
+
         
       - name: Upload to Release
         uses: softprops/action-gh-release@master
