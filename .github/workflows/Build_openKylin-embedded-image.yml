@@ -29,8 +29,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 180
-
     steps:
       - name: Initialization Settings
         run: |
@@ -49,25 +47,10 @@ jobs:
         run: |
           curl -sS -o /dev/null -w "smart-http: %{http_code}\n" \
             "https://gitee.com/openkylin/openkylin-embedded-builder.git/info/refs?service=git-upload-pack"
-          curl -sSL -o /dev/null -w "archive:    %{http_code}\n" \
-            "https://gitee.com/openkylin/openkylin-embedded-builder/repository/archive/nile.zip"
 
       - name: Clone builder
         run: |
-          ok=0
-          for i in 1 2 3; do
-            if GIT_TERMINAL_PROMPT=0 git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder; then
-              ok=1; break
-            fi
-            echo "clone 第 $i 次失败，15 秒后重试"; sleep 15
-            rm -rf builder
-          done
-          if [ "$ok" != 1 ]; then
-            curl -fL --retry 3 -o builder.zip \
-              "https://gitee.com/openkylin/openkylin-embedded-builder/repository/archive/${{ inputs.branch }}.zip"
-            unzip -q builder.zip
-            mv "openkylin-embedded-builder-${{ inputs.branch }}" builder
-          fi
+          GIT_TERMINAL_PROMPT=0 git clone --depth 1 -b "${{ inputs.branch }}" "${{ inputs.repo }}" builder
           cd builder && git log -1 --oneline
 
       - name: Check environment
