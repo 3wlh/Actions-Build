@@ -27,18 +27,13 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
 
-      - name: 下载 llvm-mingw
-        shell: pwsh
-        run: |
-          $ver = "20260908"
-          $zip = Join-Path $env:RUNNER_TEMP "llvm-mingw.zip"
-          curl.exe -fsSL -o $zip "https://github.com/mstorsjo/llvm-mingw/releases/download/$ver/llvm-mingw-$ver-ucrt-x86_64.zip"
-          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+      - name: 安装 zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
 
-      - name: 导出 MINGW_BIN
-        shell: bash
-        # 必须是 /c/... 形式：build.sh 会把它拼进 PATH，Windows 风格路径在 Git Bash 里会被冒号切断
-        run: echo "MINGW_BIN=$(cygpath -u "$RUNNER_TEMP")/llvm-mingw-20260908-ucrt-x86_64/bin" >> "$GITHUB_ENV"
+      - name: 安装 cargo-zigbuild
+        run: cargo install --locked cargo-zigbuild --version 0.25.1
 
       - name: 确保 make 可用（third_party 缺 ncnn 时现场编译要它）
         shell: bash
@@ -49,7 +44,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/ncnn
-          key: ncnn-windows-amd64-${{ hashFiles('script/fetch-ncnn.sh') }}
+          key: ncnn-windows-amd64-zig-${{ hashFiles('script/fetch-ncnn.sh') }}
 
       - name: 编译
         shell: bash
@@ -70,9 +65,6 @@ jobs:
       matrix:
         arch: [amd64, arm64]
     env:
-      # 本地目标也走 cargo-zigbuild：build.rs 固定链 static=c++，
-      # 只有统一用 zig 的 libc++ 才不会和系统 libstdc++ 打架
-      FORCE_ZIG: "1"
       # 产物兼容较老的发行版。不能再压到 2.17：cpui 渲染层用到 memfd_create，
       # 它是 glibc 2.27 才有的符号，压到 2.17 会在链接期 undefined symbol
       GLIBC_VER: "2.28"
@@ -112,9 +104,7 @@ jobs:
       - name: 缓存 ncnn 预编译库
         uses: actions/cache@v4
         with:
-          path: |
-            third_party/ncnn
-            build/ncnn-*
+          path: third_party/ncnn
           key: ncnn-linux-${{ matrix.arch }}-${{ hashFiles('script/fetch-ncnn.sh') }}
 
       - name: 编译（同时打出 .deb）
@@ -146,22 +136,26 @@ jobs:
       - name: 缓存 ncnn 预编译库
         uses: actions/cache@v4
         with:
-          path: build/ncnn-*
+          path: third_party/ncnn
           key: ncnn-macos-${{ matrix.arch }}-${{ hashFiles('script/fetch-ncnn.sh') }}
 
       - name: 编译并封装 .app
         run: bash build.sh macos ${{ matrix.arch }}
 
-      - name: 压缩 .app（保留可执行位）
+      - name: 打包 DMG（含 拖入应用程序 链接）
         run: |
-          ditto -c -k --sequesterRsrc --keepParent \
-            build/macos-${{ matrix.arch }}/PPOCR.app \
-            build/macos-${{ matrix.arch }}/PPOCR-macos-${{ matrix.arch }}.zip
+          cd "build/macos-${{ matrix.arch }}"
+          rm -rf dmg-root && mkdir dmg-root
+          ditto PPOCR.app dmg-root/PPOCR.app
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "PPOCR" -srcfolder dmg-root \
+            -fs HFS+ -format UDZO -ov "PPOCR-macos-${{ matrix.arch }}.dmg"
+          rm -rf dmg-root
 
       - uses: actions/upload-artifact@v4
         with:
           name: PPOCR-macos-${{ matrix.arch }}
-          path: build/macos-${{ matrix.arch }}/PPOCR-macos-${{ matrix.arch }}.zip
+          path: build/macos-${{ matrix.arch }}/PPOCR-macos-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   release:
@@ -200,7 +194,7 @@ jobs:
           name: Build：PPOCR
           files: |
             *.deb
-            *.zip
+            *.dmg
             *.exe
           body: |
             ## 软件信息：
