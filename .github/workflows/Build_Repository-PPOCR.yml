@@ -32,7 +32,8 @@ jobs:
         with:
           version: 0.17.1
 
-      - uses: taiki-e/install-action@v2
+      - name: 安装 cargo-zigbuild
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild@0.25.1
           fallback: cargo-install
@@ -88,7 +89,8 @@ jobs:
         with:
           version: 0.17.1
 
-      - uses: taiki-e/install-action@v2
+      - name: 安装 cargo-zigbuild
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild@0.25.1
           fallback: cargo-install
