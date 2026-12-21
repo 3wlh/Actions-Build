@@ -20,12 +20,13 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 360
-    permissions:
-      contents: write
+    timeout-minutes: 180
     steps:
       - name: Delete GitHub Release
         uses: dev-drprasad/delete-tag-and-release@v1.1
