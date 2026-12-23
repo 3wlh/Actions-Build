@@ -3,6 +3,19 @@ name: Repository PPOCR Build
 # Windows / Linux / macOS 三平台编译，产物以 artifact 形式提供下载
 on:
   workflow_dispatch:
+    inputs:
+      windows:
+        description: '编译 Windows（amd64）'
+        type: boolean
+        default: true
+      linux:
+        description: '编译 Linux（amd64 + arm64）'
+        type: boolean
+        default: true
+      macos:
+        description: '编译 macOS（arm64）'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -14,6 +27,7 @@ env:
 jobs:
   windows:
     name: windows-amd64
+    if: ${{ inputs.windows }}
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -63,6 +77,7 @@ jobs:
 
   linux:
     name: linux-${{ matrix.arch }}
+    if: ${{ inputs.linux }}
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     strategy:
@@ -126,6 +141,7 @@ jobs:
 
   macos:
     name: macos-${{ matrix.arch }}
+    if: ${{ inputs.macos }}
     runs-on: macos-15
     timeout-minutes: 120
     strategy:
@@ -169,9 +185,12 @@ jobs:
   release:
     name: Upload to Release
     needs: [linux, macos, windows]
+    # 至少有一个平台构建成功才发布；全部失败就跳过，整次运行被取消也不跑
+    if: ${{ !cancelled() && contains(needs.*.result, 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Initialization Settings
         run: |
@@ -180,20 +199,28 @@ jobs:
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
+        # 部分平台失败时可能一个 artifact 都没有，这里不能把 job 带崩
+        continue-on-error: true
         with:
           merge-multiple: true
 
-      - name: Delete GitHub Release
-        uses: dev-drprasad/delete-tag-and-release@master
-        with:
-          repo: 3wlh/PPOCR
-          tag_name: GitHub-Actions_PPOCR
-          delete_release: true
-          github_token: ${{ secrets.TOKEN_GITHUB }}
-        continue-on-error: true
-
+      - name: 去掉产物名里的构建时间
+        # ppocr_arm64_261222-235033.deb -> ppocr_arm64.deb
+        run: |
+          for f in *.deb *.dmg *.exe; do
+            [ -f "$f" ] || continue
+            new=$(printf '%s' "$f" | sed -E 's/_[0-9]{6}-[0-9]{6}(\.[^.]+)$/\1/')
+            if [ "$new" != "$f" ]; then
+              mv -f "$f" "$new"
+              echo "${f} -> ${new}"
+            fi
+          done
+          ls -lh
 
       - name: Upload as release assets GitHub
+        id: upload
+        # 没有任何产物就跳过发布，避免 release 里出现空版本
+        if: ${{ hashFiles('*.deb', '*.dmg', '*.exe') != '' }}
         uses: softprops/action-gh-release@master
         with:
           repository: 3wlh/PPOCR
@@ -207,3 +234,16 @@ jobs:
           body: |
             ## 软件信息：
             - 编译时间：`${{ env.Time }}`
+
+      - name: Delete artifacts
+        # 只有真的发布成功才清理，否则留着方便手动下载
+        if: steps.upload.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --paginate --jq '.artifacts[] | [.id, .name] | @tsv' |
+          while IFS=$'\t' read -r id name; do
+            echo "删除 artifact: ${name} (${id})"
+            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/${id}"
+          done
