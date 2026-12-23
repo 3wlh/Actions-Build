@@ -187,7 +187,7 @@ jobs:
         uses: dev-drprasad/delete-tag-and-release@master
         with:
           repo: 3wlh/PPOCR
-          tag_name: ${{ env.Time }}
+          tag_name: GitHub-Actions_PPOCR
           delete_release: true
           github_token: ${{ secrets.TOKEN_GITHUB }}
         continue-on-error: true
@@ -198,7 +198,7 @@ jobs:
         with:
           repository: 3wlh/PPOCR
           token: ${{ secrets.TOKEN_GITHUB }}
-          tag_name: ${{ env.Time }}
+          tag_name: GitHub-Actions_PPOCR
           name: Build：PPOCR
           files: |
             *.deb
