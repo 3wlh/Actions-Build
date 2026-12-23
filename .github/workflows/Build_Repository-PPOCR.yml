@@ -240,12 +240,15 @@ jobs:
       - name: Delete artifacts
         # 只有真的发布成功才清理，否则留着方便手动下载
         if: steps.upload.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
-            --paginate --jq '.artifacts[] | [.id, .name] | @tsv' |
-          while IFS=$'\t' read -r id name; do
-            echo "删除 artifact: ${name} (${id})"
-            gh api -X DELETE "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/${id}"
-          done
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const run_id = context.runId;
+            const { data } = await github.rest.actions.listWorkflowRunArtifacts({
+              owner, repo, run_id, per_page: 100,
+            });
+            for (const { id, name } of data.artifacts) {
+              await github.rest.actions.deleteArtifact({ owner, repo, artifact_id: id });
+              core.info(`已删除 artifact: ${name} (${id})`);
+            }
