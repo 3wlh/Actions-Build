@@ -185,8 +185,10 @@ jobs:
   release:
     name: Upload to Release
     needs: [linux, macos, windows]
-    # 至少有一个平台构建成功才发布；全部失败就跳过，整次运行被取消也不跑
-    if: ${{ !cancelled() && contains(needs.*.result, 'success') }}
+    # 至少有一个平台构建成功才发布；全部失败或运行被取消则跳过。
+    # 必须用 always()：needs 里有被跳过的 job（没勾选的平台）时，
+    # 不加 always() 会被级联跳过；!cancelled() 挡不住这种情况。
+    if: ${{ always() && !cancelled() && (needs.windows.result == 'success' || needs.linux.result == 'success' || needs.macos.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
